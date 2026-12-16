@@ -29,7 +29,6 @@ html, body, [class*="css"] {
     font-family: 'Noto Sans KR', sans-serif;
 }
 
-/* 상단 코카콜라 히어로 배너 */
 .coke-hero {
     background: linear-gradient(125deg, #F40009 0%, #D40008 60%, #9E0006 100%);
     padding: 28px 34px;
@@ -88,7 +87,6 @@ html, body, [class*="css"] {
     color: rgba(255, 255, 255, 0.92);
 }
 
-/* 섹션 헤더 카드 스타일 */
 .step-header {
     display: flex;
     align-items: center;
@@ -115,7 +113,6 @@ html, body, [class*="css"] {
     color: #1A1A1A;
 }
 
-/* 파일 타입 배지 */
 .pill {
     display: inline-block;
     padding: 3px 10px;
@@ -128,7 +125,6 @@ html, body, [class*="css"] {
 .pill-n   { background: #EEF2F6; color: #2D3748; border: 1px solid #CBD5E0; }
 .pill-sig { background: #1A1A1A; color: #FFFFFF; border: 1px solid #1A1A1A; }
 
-/* 메트릭 카드 강조 */
 div[data-testid="stMetric"] {
     background: #FFFFFF;
     border: 1px solid #EFEFEF;
@@ -138,7 +134,6 @@ div[data-testid="stMetric"] {
     box-shadow: 0 2px 8px rgba(0,0,0,0.03);
 }
 
-/* Primary 버튼 커스터마이징 */
 div.stButton > button[kind="primary"], div.stDownloadButton > button[kind="primary"] {
     background: linear-gradient(90deg, #F40009 0%, #D40008 100%) !important;
     border: none !important;
@@ -152,7 +147,6 @@ div.stButton > button[kind="primary"]:hover, div.stDownloadButton > button[kind=
     transform: translateY(-1px);
 }
 
-/* 사이드바 상단 포인트 */
 section[data-testid="stSidebar"] {
     border-right: 1px solid #EFEFEF;
 }
@@ -185,16 +179,24 @@ def norm_key(text: str) -> str:
 
 
 def is_stat_row(label: str) -> bool:
+    """통계/요약 행 판별 ('Too strong', 'Too weak' 실제 보기 오탐 방지)"""
     low = clean_str(label).lower()
     if not low:
         return False
     if low.startswith("◐"):
         return True
-    if low in ("sub total", "subtotal", "total", "mean", "sd"):
+    if low in ("sub total", "subtotal", "total", "mean", "sd", "median"):
         return True
     return any(
         low.startswith(k)
-        for k in ("total positive", "total negative", "too strong", "too weak", "top2", "bottom2")
+        for k in (
+            "total positive",
+            "total negative",
+            "too strong total",
+            "too weak total",
+            "top2",
+            "bottom2",
+        )
     )
 
 
@@ -205,6 +207,16 @@ def is_sig_footnote(label: str) -> bool:
         or low.startswith("columnmeans")
         or "minimum base:" in low
     )
+
+
+def cell_has_box_border(cell) -> bool:
+    """테이블 내부 빈 구분행(예: Base: All 밑 행)처럼 좌/우 테두리가 있는 박스 셀인지 판별"""
+    b = cell.border
+    if b and ((b.left and b.left.style) or (b.right and b.right.style)):
+        return True
+    if cell.fill and cell.fill.fill_type:
+        return True
+    return False
 
 
 def detect_table_type(filename: str, ws) -> str:
@@ -220,7 +232,6 @@ def detect_table_type(filename: str, ws) -> str:
     if re.search(r"_N_|_count_|_freq_|_cnt_", filename, re.IGNORECASE):
         return "N"
 
-    # 파일명만으로 불확실하면 시트 내부 sub total 값·서식으로 판별
     for r in range(1, min(60, ws.max_row + 1)):
         lbl = clean_str(ws.cell(r, 1).value).lower()
         if lbl in ("sub total", "subtotal", "total"):
@@ -234,7 +245,6 @@ def detect_table_type(filename: str, ws) -> str:
 
 
 def extract_banner_order(filename: str) -> Tuple[int, int, str]:
-    """파일명에서 배너 번호(1, 2, ..., 18_1, 18_2)를 추출해 자연 정렬 키 생성"""
     base = filename.rsplit(".", 1)[0]
     m_two = re.search(r"_(?:%|N|SIG(?:\([^)]*\))?)_(\d+)_(\d+)_", base, re.IGNORECASE)
     if m_two:
@@ -246,22 +256,24 @@ def extract_banner_order(filename: str) -> Tuple[int, int, str]:
 
 
 def suggest_sheet_name(filename: str, tbl_type: str) -> str:
-    """% -> (%), N -> (N), SIG -> (%) 규칙으로 시트명 자동 생성 (최대 31자)"""
+    """31자 제한 내에서도 끝의 (%) / (N) 접미사가 절대 잘리지 않도록 생성"""
     suffix = "(N)" if tbl_type == "N" else "(%)"
+    max_body = 31 - len(suffix)
     base = filename.rsplit(".", 1)[0]
 
-    # Tag Face 패턴 (예: 18_1_Tag Face -> Tag Face SC(1)(%))
     m_tf = re.search(r"\d+_(\d+)_Tag\s*Face", base, re.IGNORECASE)
     if m_tf:
-        return f"Tag Face SC({m_tf.group(1)}){suffix}"[:31]
+        body = f"Tag Face SC({m_tf.group(1)})"
+        return f"{body[:max_body]}{suffix}"
 
-    # 일반 패턴 (예: _%_1_Total_, _N_2_Gender_, _SIG(90_95)_1_Total_)
     m_std = re.search(r"_(?:%|N|SIG(?:\([^)]*\))?)_\d+_([^_]+)_", base, re.IGNORECASE)
     if m_std:
-        return f"{m_std.group(1).strip()}{suffix}"[:31]
+        body = m_std.group(1).strip()
+        return f"{body[:max_body]}{suffix}"
 
     clean_base = re.sub(r"^\d+-\d+-\d+\s*\([^)]*\)\s*_?", "", base)
-    return f"{(clean_base or base)[:27]}{suffix}"
+    body = (clean_base or base).strip()
+    return f"{body[:max_body]}{suffix}"
 
 
 def copy_cell_style(src, dst):
@@ -274,7 +286,7 @@ def copy_cell_style(src, dst):
 
 
 # ---------------------------------------------------------
-# 2. 설문지(Qnr) 영문-국문 병렬 파서
+# 2. 설문지(Qnr) 문항별 스코프 + 병합 범위 인식 파서
 # ---------------------------------------------------------
 def detect_sheet_delta(ws) -> Optional[int]:
     deltas = []
@@ -315,11 +327,33 @@ def parse_code_val(val) -> Optional[int]:
     return None
 
 
-def parse_qnr_workbook(file_bytes: bytes) -> Dict[str, dict]:
-    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-    mapping: Dict[str, dict] = {}
+def get_merge_span(ws, r: int, c: int) -> Tuple[int, int]:
+    for m in ws.merged_cells.ranges:
+        if m.min_row <= r <= m.max_row and m.min_col <= c <= m.max_col:
+            return m.min_col, m.max_col
+    return c, c
 
-    def register(en_text: str, kr_text: str, code: Optional[int] = None):
+
+def detect_q_id_in_row(ws, r: int, sname: str) -> Optional[str]:
+    v1 = clean_str(ws.cell(r, 1).value)
+    v2 = clean_str(ws.cell(r, 2).value)
+    for cand in (v1, v2):
+        if re.fullmatch(r"(?:Q|T|F|SC)\d+(?:_\d+)?", cand, re.IGNORECASE):
+            return cand.upper()
+    if sname.upper().startswith("SC") and re.fullmatch(r"\d{1,2}", v1):
+        return f"SC{v1}"
+    return None
+
+
+def parse_qnr_workbook(file_bytes: bytes) -> Tuple[Dict[str, dict], Dict[str, Dict[str, dict]]]:
+    """
+    설문지에서 글로벌 사전(global_map)과 문항별 스코프 사전(scoped_map)을 함께 추출
+    """
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    global_map: Dict[str, dict] = {}
+    scoped_map: Dict[str, Dict[str, dict]] = {}
+
+    def register(en_text: str, kr_text: str, code: Optional[int], q_ids: List[str]):
         en_c = clean_str(en_text)
         kr_c = clean_str(kr_text)
         m_en = re.match(r"^(\d+)\s*[\.\)）]\s*(.+)$", en_c)
@@ -332,15 +366,30 @@ def parse_qnr_workbook(file_bytes: bytes) -> Dict[str, dict]:
 
         if not en_c or not kr_c or len(en_c) > 160 or not has_korean(kr_c):
             return
+        if re.fullmatch(r"[\d\.\)）]+", en_c):
+            return
         if en_c.startswith("*") or kr_c.startswith("*"):
             return
 
         key = norm_key(en_c)
         if not key:
             return
-        prev = mapping.get(key)
+
+        entry = {"en": en_c, "kr": kr_c, "code": code}
+        prev = global_map.get(key)
         if prev is None or (prev.get("code") is None and code is not None):
-            mapping[key] = {"en": en_c, "kr": kr_c, "code": code}
+            global_map[key] = entry
+
+        for qid in q_ids:
+            if not qid:
+                continue
+            qdict = scoped_map.setdefault(qid, {})
+            qprev = qdict.get(key)
+            if qprev is None or (qprev.get("code") is None and code is not None):
+                qdict[key] = entry
+            if re.match(r"^others?\s*\(", en_c, re.IGNORECASE) and "others" not in qdict:
+                kr_short = re.sub(r"\s*\(.*$", "", kr_c).strip() or "기타"
+                qdict["others"] = {"en": "Others", "kr": kr_short, "code": code}
 
     for sname in wb.sheetnames:
         ws = wb[sname]
@@ -349,7 +398,24 @@ def parse_qnr_workbook(file_bytes: bytes) -> Dict[str, dict]:
             continue
 
         max_r, max_c = ws.max_row, ws.max_column
+        active_q_ids: List[str] = []
+
         for r in range(1, max_r + 1):
+            new_q = detect_q_id_in_row(ws, r, sname)
+            if new_q:
+                if len(active_q_ids) >= 1 and any(
+                    q in scoped_map and len(scoped_map[q]) > 2 for q in active_q_ids
+                ):
+                    active_q_ids = [new_q]
+                elif new_q not in active_q_ids:
+                    active_q_ids.append(new_q)
+
+            for c in range(1, min(delta, max_c) + 1):
+                cv = clean_str(ws.cell(r, c).value)
+                if re.fullmatch(r"(?:SC|F|T|Q)\d+", cv):
+                    if cv not in active_q_ids:
+                        active_q_ids.append(cv)
+
             for c in range(1, min(delta, max_c) + 1):
                 raw_en = ws.cell(r, c).value
                 if raw_en is None:
@@ -369,24 +435,33 @@ def parse_qnr_workbook(file_bytes: bytes) -> Dict[str, dict]:
                 if not raw_kr:
                     continue
 
+                # Case A: 셀 내부 줄바꿈 코드 ("Too Strong\n5")
                 if "\n" in s_en and "\n" in raw_kr:
                     en_parts = [p.strip() for p in s_en.splitlines() if p.strip()]
                     kr_parts = [p.strip() for p in raw_kr.splitlines() if p.strip()]
                     if len(en_parts) == 2 and len(kr_parts) == 2:
                         c_in = parse_code_val(en_parts[1])
                         if c_in is not None:
-                            register(en_parts[0], kr_parts[0], c_in)
+                            register(en_parts[0], kr_parts[0], c_in, active_q_ids)
                             continue
 
+                # Case B: 병합 범위를 고려한 코드 탐색 (왼쪽 -> 아래 행 병합범위 -> 위 행 병합범위)
                 code = None
-                if c > 1:
-                    code = parse_code_val(ws.cell(r, c - 1).value)
+                c_min, c_max = get_merge_span(ws, r, c)
+                if c_min > 1:
+                    code = parse_code_val(ws.cell(r, c_min - 1).value)
                 if code is None and r < max_r:
-                    code = parse_code_val(ws.cell(r + 1, c).value)
+                    for tc in range(c_min, min(c_max + 2, delta)):
+                        code = parse_code_val(ws.cell(r + 1, tc).value)
+                        if code is not None:
+                            break
                 if code is None and r > 1:
-                    code = parse_code_val(ws.cell(r - 1, c).value)
+                    for tc in range(c_min, min(c_max + 2, delta)):
+                        code = parse_code_val(ws.cell(r - 1, tc).value)
+                        if code is not None:
+                            break
 
-                register(s_en, raw_kr, code)
+                register(s_en, raw_kr, code, active_q_ids)
 
     fallback_defaults = {
         "somewhat too strong": ("약간 강하다", 4),
@@ -402,13 +477,20 @@ def parse_qnr_workbook(file_bytes: bytes) -> Dict[str, dict]:
         "other": ("기타", None),
     }
     for k, (kr, cd) in fallback_defaults.items():
-        if k not in mapping:
-            mapping[k] = {"en": k, "kr": kr, "code": cd}
+        if k not in global_map:
+            global_map[k] = {"en": k, "kr": kr, "code": cd}
 
-    return mapping
+    return global_map, scoped_map
 
 
-def lookup_mapping(en_label: str, qnr_map: Dict[str, dict]) -> Tuple[Optional[int], str, str]:
+def lookup_mapping(
+    en_label: str,
+    global_map: Dict[str, dict],
+    scoped_map: Optional[Dict[str, Dict[str, dict]]] = None,
+    q_code: Optional[str] = None,
+    user_overrides: Optional[Dict[str, dict]] = None,
+) -> Tuple[Optional[int], str, str]:
+    """우선순위: 사용자 수동 수정 -> 문항별 정확 매칭 -> 글로벌 정확 매칭 -> 숫자접두사 -> 유사도 매칭"""
     s = clean_str(en_label)
     if not s:
         return None, "", "skip"
@@ -416,33 +498,70 @@ def lookup_mapping(en_label: str, qnr_map: Dict[str, dict]) -> Tuple[Optional[in
     if re.fullmatch(r"\d+", s):
         return int(s), s, "exact"
 
+    key = norm_key(s)
+
+    # 0) 사용자가 3단계 검수 테이블에서 직접 수정한 항목 최우선
+    if user_overrides and key in user_overrides:
+        ov = user_overrides[key]
+        return ov.get("code"), ov.get("kr", ""), "manual"
+
+    # 1) 문항별 스코프 정확 매칭
+    q_candidates = []
+    if q_code:
+        q_u = q_code.upper()
+        q_candidates.append(q_u)
+        if "_" in q_u:
+            q_candidates.append(q_u.split("_")[0])
+
+    if scoped_map:
+        for qc in q_candidates:
+            qdict = scoped_map.get(qc, {})
+            if key in qdict:
+                item = qdict[key]
+                return item.get("code"), item.get("kr", ""), "exact(q)"
+
+    # 2) 글로벌 정확 매칭 ("3 times or more a day"가 숫자 분리되지 않도록 여기서 선 매칭)
+    if key in global_map:
+        item = global_map[key]
+        return item.get("code"), item.get("kr", ""), "exact"
+
+    # 3) "0 Not satisfied at all", "10 Very satisfied" 형태 (나머지가 사전에 있을 때만)
     m_num_prefix = re.match(r"^(\d+)\s+(.+)$", s)
     if m_num_prefix:
         num = int(m_num_prefix.group(1))
-        _, kr_rest, status = lookup_mapping(m_num_prefix.group(2), qnr_map)
-        if kr_rest:
-            return num, f"{num} {kr_rest}", status
+        rest = m_num_prefix.group(2)
+        rk = norm_key(rest)
+        if rk in global_map:
+            return num, f"{num} {global_map[rk]['kr']}", "exact"
 
+    # 4) Summary 패턴 ("Q4_1 Aroma", "1.Powerade")
     m_q_prefix = re.match(r"^(Q\d+|T\d+|SC\d+)_(\d+)\s+(.+)$", s)
     if m_q_prefix:
         attr = m_q_prefix.group(3).strip()
-        _, kr_attr, status = lookup_mapping(attr, qnr_map)
+        _, kr_attr, status = lookup_mapping(attr, global_map, scoped_map, q_code, user_overrides)
         return None, kr_attr if kr_attr else attr, status
 
     m_dot_prefix = re.match(r"^(\d+)\.\s*(.+)$", s)
     if m_dot_prefix:
         idx, attr = m_dot_prefix.group(1), m_dot_prefix.group(2).strip()
-        _, kr_attr, status = lookup_mapping(attr, qnr_map)
+        _, kr_attr, status = lookup_mapping(attr, global_map, scoped_map, q_code, user_overrides)
         if kr_attr:
             return None, f"{idx}.{kr_attr}", status
 
-    key = norm_key(s)
-    if key in qnr_map:
-        item = qnr_map[key]
-        return item.get("code"), item.get("kr", ""), "exact"
+    # 5) 문항별 유사도 매칭 -> 글로벌 유사도 매칭
+    if scoped_map:
+        for qc in q_candidates:
+            qdict = scoped_map.get(qc, {})
+            best_sc, best_it = 0.0, None
+            for k, item in qdict.items():
+                sc = SequenceMatcher(None, key, k).ratio()
+                if sc > best_sc:
+                    best_sc, best_it = sc, item
+            if best_it and best_sc >= 0.78:
+                return best_it.get("code"), best_it.get("kr", ""), f"fuzzy-q({best_sc:.2f})"
 
     best_score, best_item = 0.0, None
-    for k, item in qnr_map.items():
+    for k, item in global_map.items():
         score = SequenceMatcher(None, key, k).ratio()
         if score > best_score:
             best_score, best_item = score, item
@@ -453,8 +572,55 @@ def lookup_mapping(en_label: str, qnr_map: Dict[str, dict]) -> Tuple[Optional[in
     return None, "", "unmatched"
 
 
+def resolve_table_codes(codes: List[Optional[int]]) -> List[Optional[int]]:
+    """
+    한 테이블의 보기 코드 시퀀스를 검증·자동 보완:
+    - 전부 누락(예: T1 Always~Never, SC3_2) -> 1..N 자동 부여
+    - 일부 누락/충돌(예: [None, 4, 3, 2, 1], [1, None], [1..8, 12]) -> 등차 방향(+1/-1)으로 자동 복원
+    """
+    n = len(codes)
+    if n == 0:
+        return codes
+    non_null = [(i, c) for i, c in enumerate(codes) if c is not None]
+
+    if len(non_null) == 0:
+        return list(range(1, n + 1))
+
+    if len(non_null) == n:
+        diffs = [codes[i + 1] - codes[i] for i in range(n - 1)]
+        if all(d == 1 for d in diffs) or all(d == -1 for d in diffs):
+            return codes
+
+    if len(non_null) >= 2:
+        step_votes = []
+        for idx in range(len(non_null) - 1):
+            i1, c1 = non_null[idx]
+            i2, c2 = non_null[idx + 1]
+            if i2 > i1 and (c2 - c1) % (i2 - i1) == 0:
+                step_val = (c2 - c1) // (i2 - i1)
+                if step_val in (1, -1):
+                    step_votes.append(step_val)
+        if step_votes:
+            step = Counter(step_votes).most_common(1)[0][0]
+            starts = [c - i * step for i, c in non_null]
+            best_start, best_cnt = Counter(starts).most_common(1)[0]
+            if best_cnt >= max(2, len(non_null) // 2):
+                candidate = [best_start + i * step for i in range(n)]
+                if all(x >= 0 for x in candidate):
+                    return candidate
+
+    if len(non_null) == 1:
+        i0, c0 = non_null[0]
+        if i0 == 0 and c0 in (0, 1):
+            return [c0 + i for i in range(n)]
+        if i0 == 0 and c0 == n:
+            return [c0 - i for i in range(n)]
+
+    return codes
+
+
 # ---------------------------------------------------------
-# 3. DP 테이블 파싱 & 고유 라벨 추출
+# 3. DP 테이블 파싱 & 고유 라벨 추출 (검수 UI용)
 # ---------------------------------------------------------
 def split_dp_tables(ws) -> List[List[int]]:
     tables, current = [], []
@@ -497,44 +663,61 @@ def parse_question_header(title_raw: str) -> Tuple[Optional[str], str, Optional[
     return q_code, rest, None, None
 
 
-def extract_all_unique_labels(dp_meta_list: List[dict], qnr_map: Dict[str, dict]) -> pd.DataFrame:
+def extract_all_unique_labels(
+    dp_meta_list: List[dict],
+    global_map: Dict[str, dict],
+    scoped_map: Dict[str, Dict[str, dict]],
+    user_overrides: Dict[str, dict],
+    fix_q6_typo: bool = True,
+) -> pd.DataFrame:
     seen = {}
     for item in dp_meta_list:
         wb = openpyxl.load_workbook(io.BytesIO(item["bytes"]), data_only=True)
         ws = wb["Tables"] if "Tables" in wb.sheetnames else wb.active
         for rows in split_dp_tables(ws):
-            title_row, base_row = None, None
+            title_row, base_row, title_raw = None, None, ""
             for r in rows:
                 v = clean_str(ws.cell(r, 1).value)
                 if v == "Home" or is_sig_footnote(v):
                     continue
                 if title_row is None and v != "":
                     title_row = r
-                    _, _, attr_en, _ = parse_question_header(v)
-                    if attr_en:
-                        k = norm_key(attr_en)
-                        if k not in seen:
-                            cd, kr, st_txt = lookup_mapping(attr_en, qnr_map)
-                            seen[k] = {
-                                "원본 영문 (DP)": attr_en,
-                                "코드 (A열)": cd if cd is not None else "",
-                                "국문 라벨 (C열)": kr,
-                                "매칭 상태": st_txt,
-                                "구분": "문항 속성",
-                            }
+                    title_raw = v
                 elif v.lower() == "all":
                     base_row = r
                     break
 
+            q_code, _, attr_en, _ = parse_question_header(title_raw)
+            is_intensity = "intensity" in title_raw.lower()
+
+            if attr_en:
+                k = norm_key(attr_en)
+                if k not in seen:
+                    cd, kr, st_txt = lookup_mapping(attr_en, global_map, scoped_map, q_code, user_overrides)
+                    seen[k] = {
+                        "원본 영문 (DP)": attr_en,
+                        "국문 라벨 (C열)": kr,
+                        "매칭 상태": st_txt,
+                        "구분": "문항 속성",
+                    }
+
             if base_row is None:
                 continue
 
+            opt_labels = []
             for r in rows:
                 if r <= base_row:
                     continue
                 v = clean_str(ws.cell(r, 1).value)
                 if not v or is_stat_row(v) or re.fullmatch(r"\d{3}-\d{3}-\d{3}", v):
                     continue
+                opt_labels.append(v)
+
+            is_agree_scale = any("agree" in lbl.lower() for lbl in opt_labels)
+
+            for v in opt_labels:
+                if fix_q6_typo and is_agree_scale and not is_intensity and norm_key(v) == "too strong":
+                    v = "Strongly agree"
                 m_qp = re.match(r"^(?:Q\d+|T\d+|SC\d+)_\d+\s+(.+)$", v)
                 target_en = m_qp.group(1).strip() if m_qp else v
                 m_dp = re.match(r"^\d+\.\s*(.+)$", target_en)
@@ -542,10 +725,9 @@ def extract_all_unique_labels(dp_meta_list: List[dict], qnr_map: Dict[str, dict]
 
                 k = norm_key(target_en)
                 if k and k not in seen:
-                    cd, kr, st_txt = lookup_mapping(target_en, qnr_map)
+                    _, kr, st_txt = lookup_mapping(target_en, global_map, scoped_map, q_code, user_overrides)
                     seen[k] = {
                         "원본 영문 (DP)": target_en,
-                        "코드 (A열)": cd if cd is not None else "",
                         "국문 라벨 (C열)": kr,
                         "매칭 상태": st_txt,
                         "구분": "보기 항목",
@@ -576,9 +758,12 @@ INTENSITY_SCORE_MAP = {
 
 def build_client_workbook(
     dp_items: List[dict],
-    custom_map: Dict[str, dict],
+    global_map: Dict[str, dict],
+    scoped_map: Dict[str, Dict[str, dict]],
+    user_overrides: Dict[str, dict],
     remove_ma_subtotal: bool = True,
     add_intensity_scores: bool = True,
+    fix_q6_typo: bool = True,
 ) -> bytes:
     out_wb = openpyxl.Workbook()
     out_wb.remove(out_wb.active)
@@ -586,7 +771,6 @@ def build_client_workbook(
     used_sheet_names = set()
 
     for item in dp_items:
-        # 시트명 중복 방지 (최대 31자)
         raw_name = item["sheet_name"].strip()[:31]
         sheet_name = raw_name
         dup_i = 2
@@ -622,9 +806,10 @@ def build_client_workbook(
                     break
 
             is_ma = "(ma)" in title_raw.lower()
+            is_sa_or_ma = ("(sa)" in title_raw.lower()) or is_ma
             is_intensity = "intensity" in title_raw.lower()
             q_code, title_en, attr_en, kr_template = parse_question_header(title_raw)
-            is_summary_table = any(
+            is_summary_table = (not is_sa_or_ma) and any(
                 kw in title_raw.lower()
                 for kw in (
                     "mean",
@@ -644,11 +829,48 @@ def build_client_workbook(
                 if m_sp:
                     summary_prefix = m_sp.group(1).strip()
 
+            # Pre-pass: 일반 문항의 모든 보기 행을 모아 문항별 코드 + 시퀀스 보정 일괄 계산
+            option_rows, option_raw_labels = [], []
+            if base_row is not None and not is_summary_table:
+                for r in t_rows:
+                    if r <= base_row:
+                        continue
+                    v = clean_str(src_ws.cell(r, 1).value)
+                    if not v or is_stat_row(v) or re.fullmatch(r"\d{3}-\d{3}-\d{3}", v):
+                        continue
+                    option_rows.append(r)
+                    option_raw_labels.append(v)
+
+            is_agree_scale = any("agree" in lbl.lower() for lbl in option_raw_labels)
+            resolved_opt_info: Dict[int, Tuple[Optional[int], str, str]] = {}
+            if option_rows:
+                prelim_codes, prelim_en, prelim_kr = [], [], []
+                for lbl in option_raw_labels:
+                    eff_lbl = lbl
+                    if fix_q6_typo and is_agree_scale and not is_intensity and norm_key(lbl) == "too strong":
+                        eff_lbl = "Strongly agree"
+                    nk = norm_key(eff_lbl)
+                    if add_intensity_scores and is_intensity and nk in INTENSITY_SCORE_MAP:
+                        en_out, kr_out, cd_out = INTENSITY_SCORE_MAP[nk]
+                    else:
+                        cd_out, kr_out, _ = lookup_mapping(
+                            eff_lbl, global_map, scoped_map, q_code, user_overrides
+                        )
+                        en_out = eff_lbl
+                        if not kr_out:
+                            kr_out = eff_lbl
+                    prelim_codes.append(cd_out)
+                    prelim_en.append(en_out)
+                    prelim_kr.append(kr_out)
+
+                fixed_codes = resolve_table_codes(prelim_codes)
+                for r, cd, en_o, kr_o in zip(option_rows, fixed_codes, prelim_en, prelim_kr):
+                    resolved_opt_info[r] = (cd, en_o, kr_o)
+
             for r in t_rows:
                 src_a_cell = src_ws.cell(r, 1)
                 src_a = clean_str(src_a_cell.value)
 
-                # MA 문항 sub Total 제거 옵션
                 if remove_ma_subtotal and is_ma and src_a.lower() in ("sub total", "subtotal"):
                     continue
 
@@ -656,12 +878,11 @@ def build_client_workbook(
                 if src_ws.row_dimensions[r].height:
                     dst_ws.row_dimensions[out_r].height = src_ws.row_dimensions[r].height
 
-                # 1) Home 행: 빈 행 유지
                 if src_a == "Home":
                     out_r += 1
                     continue
 
-                # 2) 데이터 영역 복사 (원본 B열~ -> 출력 D열~, SIG 빨간 알파벳 열 포함 전부 보존)
+                # 데이터 열 복사 (원본 B열~ -> 출력 D열~)
                 for c in range(2, src_ws.max_column + 1):
                     src_cell = src_ws.cell(r, c)
                     dst_cell = dst_ws.cell(out_r, c + 2)
@@ -672,111 +893,105 @@ def build_client_workbook(
                 cell_b = dst_ws.cell(out_r, 2)
                 cell_c = dst_ws.cell(out_r, 3)
 
-                # 3) 문항 타이틀 행
+                # 1) 문항 타이틀 행
                 if r == title_row:
                     cell_a.value = q_code
                     cell_b.value = title_en
                     if attr_en and kr_template:
-                        _, kr_attr, _ = lookup_mapping(attr_en, custom_map)
+                        _, kr_attr, _ = lookup_mapping(
+                            attr_en, global_map, scoped_map, q_code, user_overrides
+                        )
                         cell_c.value = kr_template.format(kr=kr_attr if kr_attr else attr_en)
                     else:
                         cell_c.value = title_en
                     for target in (cell_a, cell_b, cell_c):
                         copy_cell_style(src_a_cell, target)
 
-                # 4) SIG 주석행 (ColumnProportions / ColumnMeans -> B열에만 단독 배치!)
+                # 2) SIG 주석행 (B열 단독 배치)
                 elif is_sig_footnote(src_a):
                     cell_b.value = src_a_cell.value
                     copy_cell_style(src_a_cell, cell_b)
 
-                # 5) Base 행 ("All" -> "Base: All")
+                # 3) Base 행
                 elif r == base_row:
                     cell_b.value = "Base: All"
                     cell_c.value = None
                     copy_cell_style(src_a_cell, cell_b)
                     copy_cell_style(src_a_cell, cell_c)
 
-                # 6) 배너 헤더 행 (Total / CTL / (A) 등의 좌측 테두리 박스)
+                # 4) 배너 헤더 행
                 elif base_row is not None and r < base_row:
-                    has_border = bool(
-                        src_a_cell.border
-                        and any(
-                            side and side.style
-                            for side in (
-                                src_a_cell.border.top,
-                                src_a_cell.border.bottom,
-                                src_a_cell.border.left,
-                                src_a_cell.border.right,
-                            )
-                        )
-                    )
-                    if src_a_cell.value is not None or has_border:
+                    if src_a_cell.value is not None or cell_has_box_border(src_a_cell):
                         cell_b.value = src_a_cell.value
                         cell_c.value = src_a_cell.value
                         copy_cell_style(src_a_cell, cell_b)
                         copy_cell_style(src_a_cell, cell_c)
 
-                # 7) 본문 보기 / Summary / 통계 행
-                elif base_row is not None and r > base_row and src_a != "":
-                    copy_cell_style(src_a_cell, cell_b)
-                    copy_cell_style(src_a_cell, cell_c)
-
-                    if is_stat_row(src_a):
-                        lbl = "sub total" if (not is_sig_sheet and src_a.lower() == "total") else src_a
-                        cell_b.value = lbl
-                        cell_c.value = lbl
-                    elif re.fullmatch(r"\d{3}-\d{3}-\d{3}", src_a):
-                        cell_b.value = src_a
-                        cell_c.value = src_a
-                    elif is_summary_table:
-                        m_qp = re.match(r"^(?:Q\d+|T\d+|SC\d+)_(\d+)\s+(.+)$", src_a)
-                        m_dp = re.match(r"^(\d+)\.\s*(.+)$", src_a)
-                        if m_qp:
-                            sub_i, attr = m_qp.group(1), m_qp.group(2).strip()
-                            _, kr_attr, _ = lookup_mapping(attr, custom_map)
-                            pfx = f"{summary_prefix}-{sub_i} " if summary_prefix else f"{sub_i} "
-                            cell_b.value = f"{pfx}{attr}"
-                            cell_c.value = f"{pfx}{kr_attr if kr_attr else attr}"
-                        elif m_dp:
-                            sub_i, attr = m_dp.group(1), m_dp.group(2).strip()
-                            _, kr_attr, _ = lookup_mapping(attr, custom_map)
-                            cell_b.value = f"{sub_i}.{attr}"
-                            cell_c.value = f"{sub_i}.{kr_attr if kr_attr else attr}"
-                        else:
-                            _, kr_val, _ = lookup_mapping(src_a, custom_map)
-                            cell_b.value = src_a
-                            cell_c.value = kr_val if kr_val else src_a
+                # 5) 본문 영역 (Base: All 아래 빈 구분행 테두리 포함!)
+                elif base_row is not None and r > base_row:
+                    if src_a == "":
+                        if cell_has_box_border(src_a_cell):
+                            copy_cell_style(src_a_cell, cell_b)
+                            copy_cell_style(src_a_cell, cell_c)
                     else:
-                        nk = norm_key(src_a)
-                        if add_intensity_scores and is_intensity and nk in INTENSITY_SCORE_MAP:
-                            en_out, kr_out, code_out = INTENSITY_SCORE_MAP[nk]
-                            cell_a.value = code_out
+                        copy_cell_style(src_a_cell, cell_b)
+                        copy_cell_style(src_a_cell, cell_c)
+
+                        if is_stat_row(src_a):
+                            lbl = "sub total" if (not is_sig_sheet and src_a.lower() == "total") else src_a
+                            cell_b.value = lbl
+                            cell_c.value = lbl
+                        elif re.fullmatch(r"\d{3}-\d{3}-\d{3}", src_a):
+                            cell_b.value = src_a
+                            cell_c.value = src_a
+                        elif is_summary_table:
+                            m_qp = re.match(r"^(?:Q\d+|T\d+|SC\d+)_(\d+)\s+(.+)$", src_a)
+                            m_dp = re.match(r"^(\d+)\.\s*(.+)$", src_a)
+                            if m_qp:
+                                sub_i, attr = m_qp.group(1), m_qp.group(2).strip()
+                                _, kr_attr, _ = lookup_mapping(
+                                    attr, global_map, scoped_map, q_code, user_overrides
+                                )
+                                pfx = f"{summary_prefix}-{sub_i} " if summary_prefix else f"{sub_i} "
+                                cell_b.value = f"{pfx}{attr}"
+                                cell_c.value = f"{pfx}{kr_attr if kr_attr else attr}"
+                            elif m_dp:
+                                sub_i, attr = m_dp.group(1), m_dp.group(2).strip()
+                                _, kr_attr, _ = lookup_mapping(
+                                    attr, global_map, scoped_map, q_code, user_overrides
+                                )
+                                cell_b.value = f"{sub_i}.{attr}"
+                                cell_c.value = f"{sub_i}.{kr_attr if kr_attr else attr}"
+                            else:
+                                _, kr_val, _ = lookup_mapping(
+                                    src_a, global_map, scoped_map, q_code, user_overrides
+                                )
+                                cell_b.value = src_a
+                                cell_c.value = kr_val if kr_val else src_a
+                        elif r in resolved_opt_info:
+                            cd_out, en_out, kr_out = resolved_opt_info[r]
+                            cell_a.value = cd_out
                             cell_b.value = en_out
                             cell_c.value = kr_out
-                        else:
-                            code_out, kr_out, _ = lookup_mapping(src_a, custom_map)
-                            cell_a.value = code_out
-                            cell_b.value = src_a
-                            cell_c.value = kr_out if kr_out else src_a
-
-                        if cell_a.value is not None:
-                            cell_a.font = Font(name="Calibri", size=10)
-                            cell_a.alignment = Alignment(horizontal="left", vertical="top")
+                            if cell_a.value is not None:
+                                cell_a.font = Font(name="Calibri", size=10)
+                                cell_a.alignment = Alignment(horizontal="left", vertical="top")
 
                 out_r += 1
 
-        # 병합 셀 복원 (+2열 쉬프트)
+        # 병합 셀 복원 (+2열 쉬프트, 1x1 유령 병합 제외)
         for mrange in src_merges:
             if mrange.min_row in row_map and mrange.max_row in row_map:
                 new_r1 = row_map[mrange.min_row]
                 new_r2 = row_map[mrange.max_row]
                 new_c1 = mrange.min_col + 2 if mrange.min_col >= 2 else mrange.min_col + 1
                 new_c2 = mrange.max_col + 2 if mrange.max_col >= 2 else mrange.max_col + 1
-                dst_ws.merge_cells(
-                    start_row=new_r1, start_column=new_c1, end_row=new_r2, end_column=new_c2
-                )
+                if new_r1 != new_r2 or new_c1 != new_c2:
+                    dst_ws.merge_cells(
+                        start_row=new_r1, start_column=new_c1, end_row=new_r2, end_column=new_c2
+                    )
 
-        # 열 너비 최적화 (SIG 알파벳 열 너비 5.0 등 원본 너비 그대로 유지!)
+        # 열 너비 최적화
         dst_ws.column_dimensions["A"].width = 9
         dst_ws.column_dimensions["B"].width = 48
         dst_ws.column_dimensions["C"].width = 42
@@ -803,17 +1018,20 @@ st.markdown(
     <div class="coke-hero">
         <div class="coke-badge-top">COCA-COLA CLIENT DELIVERABLE AUTOMATION</div>
         <h1>🥤 DP → Client Table 자동 변환기</h1>
-        <p>1차 납품(<b>% + N</b>)과 2차 유의차 납품(<b>SIG %</b>)을 자동 감지하고, 설문지(Qnr) 기반 코드·국문 라벨을 일괄 매핑합니다.</p>
+        <p>1차 납품(<b>% + N</b>)과 2차 유의차 납품(<b>SIG %</b>)을 자동 감지하고, 설문지(Qnr) 문항별 코드·국문 라벨과 표 서식을 100% 보존해 변환합니다.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-# 사이드바 설정
 with st.sidebar:
     st.markdown("### 🥤 변환 옵션")
     opt_remove_ma_sub = st.checkbox("MA 문항의 'sub Total' 행 삭제", value=True)
     opt_intensity_score = st.checkbox("Intensity 척도 (+2)~(-2) 표기", value=True)
+    opt_fix_q6_typo = st.checkbox(
+        "DP 오타 자동 보정 (동의 척도 'Too strong' → 'Strongly agree')",
+        value=True,
+    )
 
     st.divider()
     st.markdown("### 📦 1차 (% + N) 출력 방식")
@@ -828,12 +1046,14 @@ with st.sidebar:
     )
 
     st.divider()
-    st.markdown("### 💾 매핑 사전 재사용 (1차 → 2차 SIG)")
-    st.caption("1차 납품 때 검수 후 저장한 JSON을 올리면, 2차 SIG 납품 시 라벨 검수 없이 즉시 변환됩니다.")
-    uploaded_dict_json = st.file_uploader("저장된 매핑 사전 (.json)", type=["json"])
+    st.markdown("### 💾 수동 수정 사전 재사용 (1차 → 2차 SIG)")
+    st.caption("1차 납품 때 수동 보정한 JSON을 올리면, 2차 SIG 납품 시 그대로 적용됩니다.")
+    uploaded_dict_json = st.file_uploader("저장된 수동 수정 사전 (.json)", type=["json"])
 
-# Step 1: 업로드 영역
-st.markdown('<div class="step-header"><span class="step-num">1</span><span class="step-title">설문지(Qnr) 및 DP 테이블 파일 업로드</span></div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="step-header"><span class="step-num">1</span><span class="step-title">설문지(Qnr) 및 DP 테이블 파일 업로드</span></div>',
+    unsafe_allow_html=True,
+)
 
 u_col1, u_col2 = st.columns([1, 1.6])
 with u_col1:
@@ -848,24 +1068,21 @@ with u_col2:
 if qnr_file and dp_files:
     qnr_bytes = qnr_file.getvalue()
 
-    @st.cache_data(show_spinner="설문지(Qnr)에서 영/한 라벨과 보기 코드를 추출하는 중...")
+    @st.cache_data(show_spinner="설문지(Qnr)에서 문항별 영/한 라벨과 보기 코드를 추출하는 중...")
     def cached_parse_qnr(b: bytes):
         return parse_qnr_workbook(b)
 
-    qnr_map = cached_parse_qnr(qnr_bytes)
+    global_map, scoped_map = cached_parse_qnr(qnr_bytes)
 
-    # 세션 내 이전 검수 사전 또는 업로드된 JSON 병합
-    if "saved_custom_map" in st.session_state:
-        qnr_map = {**qnr_map, **st.session_state["saved_custom_map"]}
+    user_overrides: Dict[str, dict] = dict(st.session_state.get("user_overrides", {}))
     if uploaded_dict_json is not None:
         try:
             loaded = json.loads(uploaded_dict_json.getvalue().decode("utf-8"))
-            qnr_map = {**qnr_map, **loaded}
-            st.sidebar.success(f"✅ JSON 사전 {len(loaded)}개 항목 적용됨")
+            user_overrides.update(loaded)
+            st.sidebar.success(f"✅ JSON 오버라이드 {len(loaded)}개 반영됨")
         except Exception as e:
             st.sidebar.error(f"JSON 로드 오류: {e}")
 
-    # 업로드된 DP 파일 자동 분류 & 배너 번호 기준 자연 정렬
     dp_meta_list = []
     for f in dp_files:
         fbytes = f.getvalue()
@@ -884,14 +1101,12 @@ if qnr_file and dp_files:
             }
         )
 
-    # 자연 정렬 적용
     type_rank = {"%": 0, "N": 1, "SIG": 2}
     if merge_mode.startswith("통합 1개 파일 (%와 N 배너별"):
         dp_meta_list.sort(key=lambda x: (x["banner_key"], type_rank[x["type"]]))
     else:
         dp_meta_list.sort(key=lambda x: (type_rank[x["type"]], x["banner_key"]))
 
-    # 감지된 파일 타입 요약 배지
     cnt_pct = sum(1 for x in dp_meta_list if x["type"] == "%")
     cnt_n = sum(1 for x in dp_meta_list if x["type"] == "N")
     cnt_sig = sum(1 for x in dp_meta_list if x["type"] == "SIG")
@@ -909,7 +1124,10 @@ if qnr_file and dp_files:
     )
 
     # Step 2: 시트명 및 순서 확인
-    st.markdown('<div class="step-header"><span class="step-num">2</span><span class="step-title">자동 매칭된 시트명 & 순서 확인</span></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="step-header"><span class="step-num">2</span><span class="step-title">자동 매칭된 시트명 & 순서 확인</span></div>',
+        unsafe_allow_html=True,
+    )
 
     sheet_cfg_df = pd.DataFrame(
         [
@@ -935,10 +1153,15 @@ if qnr_file and dp_files:
         },
     )
 
-    # Step 3: 영문 ↔ 국문·코드 매핑 검수
-    st.markdown('<div class="step-header"><span class="step-num">3</span><span class="step-title">영문 ↔ 국문·코드 매핑 검수</span></div>', unsafe_allow_html=True)
+    # Step 3: 영문 ↔ 국문 라벨 검수 (코드는 문항별 스코프 사전 + 시퀀스 보정이 자동 처리)
+    st.markdown(
+        '<div class="step-header"><span class="step-num">3</span><span class="step-title">영문 ↔ 국문 라벨 검수 (보기 코드는 문항별로 자동 매칭됩니다)</span></div>',
+        unsafe_allow_html=True,
+    )
 
-    labels_df = extract_all_unique_labels(dp_meta_list, qnr_map)
+    labels_df = extract_all_unique_labels(
+        dp_meta_list, global_map, scoped_map, user_overrides, fix_q6_typo=opt_fix_q6_typo
+    )
     total_cnt = len(labels_df)
     unmatched_cnt = int((labels_df["매칭 상태"] == "unmatched").sum()) if total_cnt else 0
     fuzzy_cnt = int(labels_df["매칭 상태"].astype(str).str.startswith("fuzzy").sum()) if total_cnt else 0
@@ -950,7 +1173,7 @@ if qnr_file and dp_files:
 
     show_only_check = st.checkbox("미매칭 / 유사매칭 항목만 필터링해서 보기", value=(unmatched_cnt > 0))
     display_df = (
-        labels_df[labels_df["매칭 상태"] != "exact"].copy()
+        labels_df[~labels_df["매칭 상태"].isin(["exact", "exact(q)", "manual"])].copy()
         if show_only_check and not labels_df.empty
         else labels_df.copy()
     )
@@ -960,32 +1183,40 @@ if qnr_file and dp_files:
         use_container_width=True,
         hide_index=True,
         disabled=["원본 영문 (DP)", "매칭 상태", "구분"],
-        height=350,
+        height=340,
     )
 
-    # 최종 매핑 사전 결합 & 세션 캐싱 (2차 SIG 전환 시 재사용)
-    final_map = dict(qnr_map)
-    for df_part in (labels_df, edited_labels):
-        for _, row in df_part.iterrows():
-            k = norm_key(row["원본 영문 (DP)"])
-            final_map[k] = {
-                "en": row["원본 영문 (DP)"],
-                "kr": str(row["국문 라벨 (C열)"]),
-                "code": parse_code_val(row["코드 (A열)"]),
-            }
-    st.session_state["saved_custom_map"] = final_map
+    # 사용자가 실제로 수정한 행만 user_overrides에 반영 (문항별 스코프 코드 보존!)
+    merged_overrides = dict(user_overrides)
+    for idx in display_df.index:
+        orig_kr = str(display_df.loc[idx, "국문 라벨 (C열)"])
+        new_kr = str(edited_labels.loc[idx, "국문 라벨 (C열)"])
+        if new_kr != orig_kr:
+            en_val = str(display_df.loc[idx, "원본 영문 (DP)"])
+            k = norm_key(en_val)
+            prev_cd = global_map.get(k, {}).get("code")
+            merged_overrides[k] = {"en": en_val, "kr": new_kr, "code": prev_cd}
+    st.session_state["user_overrides"] = merged_overrides
 
-    st.download_button(
-        label="💾 검수 완료 매핑 사전 JSON 저장 (2차 SIG 납품 시 그대로 재사용)",
-        data=json.dumps(final_map, ensure_ascii=False, indent=2).encode("utf-8"),
-        file_name="CocaCola_Qnr_Mapping.json",
-        mime="application/json",
-    )
+    if merged_overrides:
+        st.download_button(
+            label=f"💾 수동 수정 사전 JSON 저장 ({len(merged_overrides)}건 · 2차 SIG 재사용)",
+            data=json.dumps(merged_overrides, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name="CocaCola_Manual_Overrides.json",
+            mime="application/json",
+        )
 
     # Step 4: 최종 파일 생성 및 다운로드
-    st.markdown('<div class="step-header"><span class="step-num">4</span><span class="step-title">클라이언트 포맷 엑셀 생성</span></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="step-header"><span class="step-num">4</span><span class="step-title">클라이언트 포맷 엑셀 생성</span></div>',
+        unsafe_allow_html=True,
+    )
 
-    default_out = "CocaCola_Client_Tables_SIG.xlsx" if (cnt_sig > 0 and cnt_pct == 0 and cnt_n == 0) else "CocaCola_Client_Tables.xlsx"
+    default_out = (
+        "CocaCola_Client_Tables_SIG.xlsx"
+        if (cnt_sig > 0 and cnt_pct == 0 and cnt_n == 0)
+        else "CocaCola_Client_Tables.xlsx"
+    )
     out_name_base = st.text_input("기본 출력 파일명 (.xlsx)", value=default_out)
 
     if st.button("🚀 코카콜라 클라이언트 포맷으로 변환 실행", type="primary", use_container_width=True):
@@ -1007,24 +1238,58 @@ if qnr_file and dp_files:
 
         clean_stem = out_name_base[:-5] if out_name_base.lower().endswith(".xlsx") else out_name_base
 
-        with st.spinner("클라이언트 양식·병합 셀·SIG 서식을 적용해 엑셀을 생성하는 중..."):
+        with st.spinner("문항별 코드·국문 번역·표 테두리·SIG 서식을 적용하는 중..."):
             downloads = []
 
-            # 1차 (% + N) 처리
             if pct_items or n_items:
                 if merge_mode.startswith("분리 2개 파일"):
                     if pct_items:
-                        downloads.append((f"📥 {clean_stem}_PCT(%).xlsx 다운로드 ({len(pct_items)}개 시트)", f"{clean_stem}_PCT.xlsx", build_client_workbook(pct_items, final_map, opt_remove_ma_sub, opt_intensity_score)))
+                        downloads.append(
+                            (
+                                f"📥 {clean_stem}_PCT(%).xlsx 다운로드 ({len(pct_items)}개 시트)",
+                                f"{clean_stem}_PCT.xlsx",
+                                build_client_workbook(
+                                    pct_items, global_map, scoped_map, merged_overrides,
+                                    opt_remove_ma_sub, opt_intensity_score, opt_fix_q6_typo,
+                                ),
+                            )
+                        )
                     if n_items:
-                        downloads.append((f"📥 {clean_stem}_N.xlsx 다운로드 ({len(n_items)}개 시트)", f"{clean_stem}_N.xlsx", build_client_workbook(n_items, final_map, opt_remove_ma_sub, opt_intensity_score)))
+                        downloads.append(
+                            (
+                                f"📥 {clean_stem}_N.xlsx 다운로드 ({len(n_items)}개 시트)",
+                                f"{clean_stem}_N.xlsx",
+                                build_client_workbook(
+                                    n_items, global_map, scoped_map, merged_overrides,
+                                    opt_remove_ma_sub, opt_intensity_score, opt_fix_q6_typo,
+                                ),
+                            )
+                        )
                 else:
                     combined_1st = [x for x in ordered_items if x["type"] in ("%", "N")]
-                    downloads.append((f"📥 {clean_stem}.xlsx 다운로드 (1차 %/N 통합 · {len(combined_1st)}개 시트)", f"{clean_stem}.xlsx", build_client_workbook(combined_1st, final_map, opt_remove_ma_sub, opt_intensity_score)))
+                    downloads.append(
+                        (
+                            f"📥 {clean_stem}.xlsx 다운로드 (1차 %/N 통합 · {len(combined_1st)}개 시트)",
+                            f"{clean_stem}.xlsx",
+                            build_client_workbook(
+                                combined_1st, global_map, scoped_map, merged_overrides,
+                                opt_remove_ma_sub, opt_intensity_score, opt_fix_q6_typo,
+                            ),
+                        )
+                    )
 
-            # 2차 SIG 처리 (1차와 섞여 올라와도 SIG는 별도 2차 파일로 깔끔하게 분리 생성)
             if sig_items:
                 sig_fname = f"{clean_stem}.xlsx" if not (pct_items or n_items) else f"{clean_stem}_SIG.xlsx"
-                downloads.append((f"📥 {sig_fname} 다운로드 (2차 SIG % 전용 · {len(sig_items)}개 시트)", sig_fname, build_client_workbook(sig_items, final_map, opt_remove_ma_sub, opt_intensity_score)))
+                downloads.append(
+                    (
+                        f"📥 {sig_fname} 다운로드 (2차 SIG % 전용 · {len(sig_items)}개 시트)",
+                        sig_fname,
+                        build_client_workbook(
+                            sig_items, global_map, scoped_map, merged_overrides,
+                            opt_remove_ma_sub, opt_intensity_score, opt_fix_q6_typo,
+                        ),
+                    )
+                )
 
         st.success(f"변환 완료! 총 {len(downloads)}개 결과 파일이 준비되었습니다.")
         for label, fname, data_bytes in downloads:
